@@ -368,7 +368,7 @@ Item {
     var starred = all.every(function(x) { return !!x.star })
     items.push(starred ? { label: tr("Unstar", "Desfavoritar"), icon: "starFilled", action: function() { b.wa.star(b.m.chat, ids, false) } }
                        : { label: tr("Star", "Favoritar"), icon: "star", action: function() { b.wa.star(b.m.chat, ids, true) } })
-    items.push({ label: tr("Download", "Baixar"), icon: "download", action: function() { all.forEach(b.saveOf) } })
+    items.push({ label: tr("Download", "Baixar"), icon: "download", action: function() { b.saveAll(all) } })
     items.push({ label: tr("Select", "Selecionar"), icon: "select", action: function() { b.view.toggleSelectAll(all) } })
     items.push({ separator: true })
     items.push({ label: tr("Delete", "Apagar"), icon: "delete", danger: true, action: function() { b.view.toggleSelectAll(all) } })
@@ -377,11 +377,27 @@ Item {
 
   // Downloads first when needed, then copies to ~/Downloads.
   function save() { b.saveOf(b.m) }
-  function saveOf(m) {
+  function saveOf(m, cb) {
     var media = m.media || {}
     var name = media.name || ""
-    if (media.file) { b.app.saveToDownloads(media.file, name || U.basename(media.file)); return }
-    b.wa.whenDownloaded(m, function(path) { b.app.saveToDownloads(path, name || U.basename(path)) })
+    if (media.file) { b.app.saveToDownloads(media.file, name || U.basename(media.file), cb); return }
+    b.wa.whenDownloaded(m, function(path) { b.app.saveToDownloads(path, name || U.basename(path), cb) })
+  }
+  // An album's, all of it, with one toast that counts them as they land
+  // (one that can't come, or fails to download, just isn't counted).
+  function saveAll(list) {
+    var tr = b.app.tr
+    var todo = list.filter(function(x) { return b.wa.available(x) && !!x.media })
+    var total = todo.length, saved = 0
+    todo.forEach(function(x) {
+      b.saveOf(x, function(out) {
+        if (!out) return
+        saved++
+        var where = b.app.downloadsDir.replace(b.app.home, "~")
+        b.win.toast(saved === total ? tr(total + " files saved to ", total + " arquivos salvos em ") + where
+                                    : tr("Saved " + saved + " of " + total + " to ", "Salvos " + saved + " de " + total + " em ") + where)
+      })
+    })
   }
 
   // ------------------------------------------------------------ components

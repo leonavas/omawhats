@@ -618,12 +618,23 @@ Item {
   function safeName(name) {
     return U.basename(String(name || "").replace(/\\/g, "/")).replace(/[\x00-\x1f\x7f]/g, "").trim().replace(/^[.\-\s]+/, "")
   }
+  // One copy at a time, the rest queued: an album's Download asks for all of
+  // its photos at once, and one Process asked to run again while running
+  // let all but the first go. cb(out) gets where it went ("" when it
+  // didn't); with a cb, the caller says it, not this.
+  property var _saves: []
   function saveToDownloads(path, name, cb) {
     var src = U.unfileUrl(path)
     var base = root.safeName(name) || root.safeName(U.basename(src))
-    saver.cb = cb || null
+    root._saves.push({ src: src, base: base, cb: cb || null })
+    root._nextSave()
+  }
+  function _nextSave() {
+    if (saver.running || root._saves.length === 0) return
+    var job = root._saves.shift()
+    saver.cb = job.cb
     saver.command = ["sh", "-c", 'dir="$1"; src="$2"; name="$3"; case "$name" in ""|*/*|.*|-*) exit 1;; esac; mkdir -p "$dir"; stem="${name%.*}"; ext="${name##*.}"; [ "$ext" = "$name" ] && ext="" || ext=".$ext"; out="$dir/$name"; n=1; while [ -e "$out" ] || [ -L "$out" ]; do out="$dir/$stem ($n)$ext"; n=$((n+1)); done; cp -- "$src" "$out" && echo "$out"',
-                     "save", root.downloadsDir, src, base]
+                     "save", root.downloadsDir, job.src, job.base]
     saver.running = true
   }
   Process {
@@ -633,9 +644,10 @@ Item {
       onStreamFinished: {
         var out = String(text).trim()
         if (saver.cb) saver.cb(out)
-        if (out && root.appWindow) root.appWindow.toast(root.tr("Saved to ", "Salvo em ") + out.replace(root.home, "~"))
+        else if (out && root.appWindow) root.appWindow.toast(root.tr("Saved to ", "Salvo em ") + out.replace(root.home, "~"))
       }
     }
+    onExited: Qt.callLater(root._nextSave)
   }
 
 
