@@ -101,6 +101,11 @@ Log out from Settings (or unlink the device on your phone) to end the
 session. Your messages only travel between your machine and WhatsApp.
 Location previews use the thumbnail included in the message, without requesting
 map tiles from a third party. Clicking a location opens its link in your browser.
+A link in the message box gets its page's preview only after you click
+**Show link preview**, because the page sees your address when it is asked.
+The bridge then reaches public addresses only (no localhost or private network,
+redirects and the page's picture included) and checks a picture's size before
+decoding it.
 
 Messages with an expiration deadline are hidden when it passes; the bridge
 removes their local content, media keys and cached files while running and on

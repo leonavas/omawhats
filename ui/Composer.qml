@@ -57,6 +57,7 @@ Item {
     box._loading = false
     box.mentionNames = ({})
     box.linkClosed = ""
+    box.linkAsked = ""
     box.linkUrl = ""
     linkSoon.restart()
     box.emojiAt = -1
@@ -170,13 +171,17 @@ Item {
   }
 
   // ------------------------------------------------------------ link preview
-  // The first link in the box gets its page's preview over it, as WhatsApp
-  // Web's, a moment after it's typed or pasted; it goes along with the
-  // message unless closed (the ✕). The link is found as the bridge finds it.
+  // The first link in the box is offered a preview over it; its page is
+  // asked only once that's clicked, as the page sees who asks before
+  // anything is sent. The preview goes along with the message unless closed
+  // (the ✕). The link is found as the bridge finds it.
   property string linkUrl: ""
   property string linkClosed: ""
+  property string linkAsked: ""
+  readonly property bool linkOffered: !!box.linkUrl && box.linkUrl !== box.linkClosed && box.linkUrl !== box.linkAsked
+  readonly property string linkHost: box.linkUrl.replace(/^https?:\/\//i, "").split(/[\/?#]/)[0].replace(/^.*@/, "")
   // false while asked, the preview once here, null when the page has none.
-  readonly property var linkInfo: box.linkUrl && box.linkUrl !== box.linkClosed ? box.wa.linkPreview(box.linkUrl) : null
+  readonly property var linkInfo: box.linkUrl && box.linkUrl === box.linkAsked && box.linkUrl !== box.linkClosed ? box.wa.linkPreview(box.linkUrl) : null
   readonly property bool linkLoading: box.linkInfo === false
   readonly property bool linkReady: !!box.linkInfo && typeof box.linkInfo === "object"
   Timer { id: linkSoon; interval: 500; onTriggered: box.checkLink() }
@@ -185,11 +190,11 @@ Item {
     for (var i = 0; i < ws.length; i++) if (/^https?:\/\//.test(ws[i])) return ws[i].replace(/[.,;:!?)]+$/, "")
     return ""
   }
-  function checkLink() {
-    var url = box.firstUrl(input.text)
-    if (url === box.linkUrl) return
-    box.linkUrl = url
-    if (url && url !== box.linkClosed) box.wa.askLinkPreview(url)
+  function checkLink() { box.linkUrl = box.firstUrl(input.text) }
+  function askLink() {
+    box.linkAsked = box.linkUrl
+    box.wa.askLinkPreview(box.linkUrl)
+    input.forceActiveFocus()
   }
 
   // ------------------------------------------------------------ send
@@ -212,6 +217,7 @@ Item {
     box.mentionNames = ({})
     box.linkUrl = ""
     box.linkClosed = ""
+    box.linkAsked = ""
     draftSave.stop()
     box.app.setDraft(box.chat, "")
     pausedSoon.stop()
@@ -392,11 +398,36 @@ Item {
     y: (panel.visible ? panel.height : 0) + (mentions.visible ? mentions.height : 0) + box.t.sp(6)
     width: parent.width - box.t.sp(32)
     spacing: box.t.sp(4)
-    // The link's preview, as it will go.
+    // The link's preview, as it will go, or its offer.
     Item {
-      visible: box.linkLoading || box.linkReady
+      visible: box.linkOffered || box.linkLoading || box.linkReady
       width: parent.width
       height: visible ? (box.linkReady ? linkBox.height : box.t.sp(44)) + box.t.sp(4) : 0
+      Rectangle {
+        visible: box.linkOffered
+        width: parent.width - box.t.sp(48)
+        height: box.t.sp(40)
+        radius: box.t.sp(7)
+        color: box.t.alpha(box.t.fg, offerMa.containsMouse ? 0.11 : 0.07)
+        Row {
+          anchors.verticalCenter: parent.verticalCenter
+          x: box.t.sp(12)
+          width: parent.width - box.t.sp(24)
+          spacing: box.t.sp(8)
+          Icon { anchors.verticalCenter: parent.verticalCenter; name: "link"; size: box.t.sp(16); color: box.t.dim }
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - box.t.sp(24)
+            text: box.app.tr("Show link preview", "Mostrar prévia do link") + " · " + box.linkHost
+            color: box.t.dim
+            font.family: box.t.font
+            font.pixelSize: box.t.fsSmall + 1
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+          }
+        }
+        MouseArea { id: offerMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: box.askLink() }
+      }
       LinkCard {
         id: linkBox
         visible: box.linkReady

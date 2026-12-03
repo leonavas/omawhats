@@ -11,20 +11,26 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"html"
 	"image"
 	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"go.mau.fi/whatsmeow"
@@ -144,6 +150,68 @@ func fetchPreview(ctx context.Context, raw string) *LinkPreview {
 	return p
 }
 
+// previewClient reaches public addresses only, checked on every connection
+// (redirects and the page's picture too, after DNS), and no proxy.
+var previewClient = &http.Client{
+	Transport: &http.Transport{
+		DialContext:            (&net.Dialer{Timeout: 5 * time.Second, Control: publicOnly}).DialContext,
+		TLSHandshakeTimeout:    5 * time.Second,
+		ResponseHeaderTimeout:  5 * time.Second,
+		MaxResponseHeaderBytes: 64 << 10,
+	},
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		return nil
+	},
+}
+
+var nonPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+}
+
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
+
+func publicAddr(a netip.Addr) bool {
+	a = a.Unmap()
+	if nat64.Contains(a) {
+		b := a.As16()
+		a = netip.AddrFrom4([4]byte(b[12:]))
+	}
+	if !a.IsGlobalUnicast() || a.IsPrivate() {
+		return false
+	}
+	for _, p := range nonPublic {
+		if p.Contains(a) {
+			return false
+		}
+	}
+	return true
+}
+
+func publicOnly(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return err
+	}
+	if !publicAddr(ap.Addr()) {
+		return fmt.Errorf("link preview: %s is not a public address", ap.Addr())
+	}
+	return nil
+}
+
 func previewGet(ctx context.Context, u string, limit int64) ([]byte, string, *url.URL, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -153,7 +221,7 @@ func previewGet(ctx context.Context, u string, limit int64) ([]byte, string, *ur
 	}
 	req.Header.Set("User-Agent", previewUA)
 	req.Header.Set("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
-	res, err := http.DefaultClient.Do(req)
+	res, err := previewClient.Do(req)
 	if err != nil {
 		return nil, "", nil, err
 	}
@@ -226,25 +294,26 @@ func clean(s string) string {
 	return s
 }
 
+// A page's picture is decoded one or two at a time, and only up to this
+// many pixels (4096×4096), so a hostile one can't take the bridge's memory.
+var previewSem = make(chan struct{}, 2)
+
+const previewMaxPixels = 4096 * 4096
+
 // previewImage downloads a page's picture as a JPEG (up to 1200 wide),
 // in the cache; "" when it won't come or open.
 func previewImage(ctx context.Context, u string) (string, int, int) {
+	previewSem <- struct{}{}
+	defer func() { <-previewSem }()
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 	data, _, _, err := previewGet(ctx, u, 8<<20)
 	if err != nil || len(data) == 0 {
 		return "", 0, 0
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, err := decodePreview(ctx, data)
 	if err != nil {
-		// WebP, AVIF and the like, through ffmpeg when it's there.
-		cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-i", "-", "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-")
-		cmd.Stdin = bytes.NewReader(data)
-		out, err := cmd.Output()
-		if err != nil {
-			return "", 0, 0
-		}
-		if img, err = jpeg.Decode(bytes.NewReader(out)); err != nil {
-			return "", 0, 0
-		}
+		return "", 0, 0
 	}
 	r := img.Bounds()
 	if r.Dx() < 16 || r.Dy() < 16 {
@@ -262,6 +331,41 @@ func previewImage(ctx context.Context, u string) (string, int, int) {
 		return "", 0, 0
 	}
 	return path, cfg.Width, cfg.Height
+}
+
+// decodePreview opens a picture after its header says its size is fine;
+// WebP, AVIF and the like through ffmpeg, capped and scaled down there.
+func decodePreview(ctx context.Context, data []byte) (image.Image, error) {
+	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+		if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > previewMaxPixels || cfg.Width*cfg.Height > previewMaxPixels {
+			return nil, errors.New("picture too large")
+		}
+		img, _, err := image.Decode(bytes.NewReader(data))
+		return img, err
+	}
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-max_pixels", strconv.Itoa(previewMaxPixels), "-i", "-",
+		"-frames:v", "1", "-vf", "scale=w='min(1200,iw)':h='min(1200,ih)':force_original_aspect_ratio=decrease",
+		"-f", "image2pipe", "-vcodec", "mjpeg", "-")
+	cmd.Stdin = bytes.NewReader(data)
+	out := &cappedBuffer{max: 4 << 20}
+	cmd.Stdout = out
+	cmd.WaitDelay = time.Second
+	if err := cmd.Run(); err != nil {
+		return nil, err
+	}
+	return jpeg.Decode(bytes.NewReader(out.Bytes()))
+}
+
+type cappedBuffer struct {
+	bytes.Buffer
+	max int
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if c.Len()+len(p) > c.max {
+		return 0, errors.New("output too large")
+	}
+	return c.Buffer.Write(p)
 }
 
 // withPreview fills a message being sent with its link's preview: the
