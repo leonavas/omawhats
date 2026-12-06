@@ -5,7 +5,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"strings"
 	"time"
 
@@ -45,7 +44,7 @@ func xJSON(chat, id string, c Content) string {
 	}
 	if len(c.Thumb) > 0 {
 		path := thumbFile(chat, id, "x")
-		if _, err := os.Stat(path); err == nil || writeFile(path, c.Thumb) == nil {
+		if saveThumb(path, c.Thumb) {
 			c.X["thumb"] = path
 		}
 	}
@@ -97,12 +96,12 @@ func (b *Bridge) quoteOf(chat string, ci *waE2E.ContextInfo) (id, from, kind, te
 			jpg = part.GetDocumentMessage().GetJPEGThumbnail()
 		}
 		path := thumbFile(chat, id, "thumb")
-		if _, err := os.Stat(path); err == nil || (len(jpg) > 0 && writeFile(path, jpg) == nil) {
+		if saveThumb(path, jpg) {
 			thumb = path
 		}
 	} else if len(c.Thumb) > 0 {
 		path := thumbFile(chat, id, "x")
-		if _, err := os.Stat(path); err == nil || writeFile(path, c.Thumb) == nil {
+		if saveThumb(path, c.Thumb) {
 			thumb = path
 		}
 	}

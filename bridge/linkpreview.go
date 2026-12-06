@@ -52,10 +52,7 @@ type LinkPreview struct {
 // Big pictures come down two at a time, from a queue of at most 64 (a
 // history sync brings thousands of links: the rest keep their small
 // picture); older than linkThumbAge, WhatsApp no longer has them.
-const (
-	linkThumbAge    = int64(30 * 24 * 3600)
-	linkThumbMaxLen = 2 << 20
-)
+const linkThumbAge = int64(30 * 24 * 3600)
 
 type linkThumbJob struct {
 	b        *Bridge
@@ -78,12 +75,8 @@ func (b *Bridge) linkThumb(chat, id string, ts int64, x *waE2E.ExtendedTextMessa
 	path := thumbFile(chat, id, "link")
 	// Here already: back in the link object, which a new copy of the
 	// message (a history sync's) wrote over.
-	if f, err := os.Open(path); err == nil {
-		cfg, _, err := image.DecodeConfig(f)
-		f.Close()
-		if err == nil {
-			b.setLinkImage(chat, id, path, cfg.Width, cfg.Height)
-		}
+	if cfg, ok := cachedThumb(path); ok {
+		b.setLinkImage(chat, id, path, cfg.Width, cfg.Height)
 		return
 	}
 	linkThumbWorkers.Do(func() {
@@ -126,7 +119,7 @@ func (b *Bridge) fetchLinkThumb(chat, id string, x *waE2E.ExtendedTextMessage) {
 }
 
 // downloadLinkThumb brings a link's picture through a file that takes at
-// most linkThumbMaxLen bytes, and reads it only if its header's size is fine.
+// most thumbMaxLen bytes, and reads it only if its header's size is fine.
 func (b *Bridge) downloadLinkThumb(ctx context.Context, tmp string, x *waE2E.ExtendedTextMessage) ([]byte, image.Config, error) {
 	var cfg image.Config
 	if err := os.MkdirAll(filepath.Dir(tmp), 0o700); err != nil {
@@ -143,7 +136,7 @@ func (b *Bridge) downloadLinkThumb(ctx context.Context, tmp string, x *waE2E.Ext
 		mediaKey = nil
 	}
 	err = b.cli.DownloadMediaWithPathToFile(ctx, x.GetThumbnailDirectPath(), encSHA256, x.GetThumbnailSHA256(), mediaKey,
-		whatsmeow.MediaLinkThumbnail, "", false, &cappedFile{f: f, max: linkThumbMaxLen})
+		whatsmeow.MediaLinkThumbnail, "", false, &cappedFile{f: f, max: thumbMaxLen})
 	if err != nil {
 		return nil, cfg, err
 	}
@@ -159,7 +152,7 @@ func (b *Bridge) downloadLinkThumb(ctx context.Context, tmp string, x *waE2E.Ext
 	if _, err = f.Seek(0, io.SeekStart); err != nil {
 		return nil, cfg, err
 	}
-	data, err := io.ReadAll(io.LimitReader(f, linkThumbMaxLen))
+	data, err := io.ReadAll(io.LimitReader(f, thumbMaxLen))
 	return data, cfg, err
 }
 

@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"errors"
+	"image"
 	"io"
 	"mime"
 	"net/url"
@@ -163,7 +164,7 @@ func (md *Media) fill(b *Bridge, chat, id string, part *waE2E.Message) {
 	default:
 		return
 	}
-	if _, err := os.Stat(thumbPath); err == nil || (len(thumb) > 0 && writeFile(thumbPath, thumb) == nil) {
+	if saveThumb(thumbPath, thumb) {
 		md.Thumb = thumbPath
 	}
 }
@@ -421,6 +422,65 @@ func dirSize(dir string) int64 {
 		return nil
 	})
 	return n
+}
+
+// A thumbnail the shell decodes has at most thumbMaxLen bytes and the
+// pixels sizeOK allows: what a message carries inline, or a cached one.
+const thumbMaxLen = 2 << 20
+
+func thumbOK(data []byte) bool {
+	if len(data) == 0 || len(data) > thumbMaxLen {
+		return false
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	return err == nil && sizeOK(cfg)
+}
+
+// cachedThumb gives a thumbnail on disk's size when it's within those
+// bounds, and removes it when it isn't.
+func cachedThumb(path string) (image.Config, bool) {
+	var cfg image.Config
+	f, err := os.Open(path)
+	if err != nil {
+		return cfg, false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	ok := err == nil && st.Mode().IsRegular() && st.Size() <= thumbMaxLen
+	if ok {
+		cfg, _, err = image.DecodeConfig(f)
+		ok = err == nil && sizeOK(cfg)
+	}
+	if !ok {
+		os.Remove(path)
+	}
+	return cfg, ok
+}
+
+// saveThumb leaves a thumbnail at path for the shell, the one there or
+// data; false when neither is within the bounds.
+func saveThumb(path string, data []byte) bool {
+	if _, ok := cachedThumb(path); ok {
+		return true
+	}
+	return thumbOK(data) && writeFile(path, data) == nil
+}
+
+// checkCachedThumbs runs cachedThumb, once, over the thumbnails cached
+// before those bounds existed.
+func checkCachedThumbs(dataDir string) {
+	mark := filepath.Join(dataDir, "thumbs-checked-v1")
+	if fileExists(mark) {
+		return
+	}
+	entries, _ := os.ReadDir(mediaDir())
+	for _, e := range entries {
+		n := e.Name()
+		if strings.HasPrefix(n, "preview_") || strings.HasSuffix(n, ".thumb.jpg") || strings.HasSuffix(n, ".x.jpg") || strings.HasSuffix(n, ".link.jpg") {
+			cachedThumb(filepath.Join(mediaDir(), n))
+		}
+	}
+	writeRaw(mark, nil)
 }
 
 // writeFile writes a picture the shell will show: a PNG without its text

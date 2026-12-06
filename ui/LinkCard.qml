@@ -48,6 +48,8 @@ Item {
       fillMode: Image.PreserveAspectCrop
       asynchronous: true
       smooth: true
+      sourceSize.width: width * 2
+      sourceSize.height: height * 2
     }
     Column {
       id: col

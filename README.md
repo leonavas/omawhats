@@ -107,7 +107,10 @@ The bridge then reaches public addresses only (no localhost or private network,
 redirects and the page's picture included) and checks a picture's size before
 decoding it. The large picture of a link card you receive comes from WhatsApp's
 servers through a queue of at most 64, capped at 2 MB, and is kept only if its
-header says it is at most 4096×4096 pixels.
+header says it is at most 4096×4096 pixels. The same limits apply to the small
+pictures a message carries (photo, video, link, location and invite thumbnails)
+and to the ones already cached; those that pass them are shown, the rest are
+deleted.
 
 Messages with an expiration deadline are hidden when it passes; the bridge
 removes their local content, media keys and cached files while running and on
