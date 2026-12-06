@@ -49,10 +49,24 @@ type LinkPreview struct {
 	H     int    `json:"h,omitempty"`
 }
 
-// Big pictures come down two at a time; older than this, WhatsApp no longer has them.
+// Big pictures come down two at a time, from a queue of at most 64 (a
+// history sync brings thousands of links: the rest keep their small
+// picture); older than linkThumbAge, WhatsApp no longer has them.
+const (
+	linkThumbAge    = int64(30 * 24 * 3600)
+	linkThumbMaxLen = 2 << 20
+)
+
+type linkThumbJob struct {
+	b        *Bridge
+	chat, id string
+	x        *waE2E.ExtendedTextMessage
+}
+
 var (
-	linkThumbSem = make(chan struct{}, 2)
-	linkThumbAge = int64(30 * 24 * 3600)
+	linkThumbQueue   = make(chan linkThumbJob, 64)
+	linkThumbPending sync.Map
+	linkThumbWorkers sync.Once
 )
 
 // linkThumb fetches the large picture of a message's link preview, when
@@ -72,23 +86,118 @@ func (b *Bridge) linkThumb(chat, id string, ts int64, x *waE2E.ExtendedTextMessa
 		}
 		return
 	}
-	go func() {
-		linkThumbSem <- struct{}{}
-		defer func() { <-linkThumbSem }()
-		ctx, cancel := context.WithTimeout(b.ctx, 45*time.Second)
-		defer cancel()
-		data, err := b.cli.DownloadThumbnail(ctx, x)
-		if err != nil {
-			logf("link thumb %s: %v", id, err)
-			return
+	linkThumbWorkers.Do(func() {
+		for range 2 {
+			go func() {
+				for j := range linkThumbQueue {
+					j.b.fetchLinkThumb(j.chat, j.id, j.x)
+					linkThumbPending.Delete(thumbFile(j.chat, j.id, "link"))
+				}
+			}()
 		}
-		cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-		if err != nil || !b.messageLive(chat, id) || writeFile(path, data) != nil {
-			return
-		}
-		b.setLinkImage(chat, id, path, cfg.Width, cfg.Height)
-		b.emitMsg(chat, id)
-	}()
+	})
+	if _, queued := linkThumbPending.LoadOrStore(path, true); queued {
+		return
+	}
+	select {
+	case linkThumbQueue <- linkThumbJob{b, chat, id, x}:
+	default:
+		linkThumbPending.Delete(path)
+	}
+}
+
+func (b *Bridge) fetchLinkThumb(chat, id string, x *waE2E.ExtendedTextMessage) {
+	if !b.messageLive(chat, id) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(b.ctx, 45*time.Second)
+	defer cancel()
+	path := thumbFile(chat, id, "link")
+	data, cfg, err := b.downloadLinkThumb(ctx, path+".dl", x)
+	if err != nil {
+		logf("link thumb %s: %v", id, err)
+		return
+	}
+	if !b.messageLive(chat, id) || writeFile(path, data) != nil {
+		return
+	}
+	b.setLinkImage(chat, id, path, cfg.Width, cfg.Height)
+	b.emitMsg(chat, id)
+}
+
+// downloadLinkThumb brings a link's picture through a file that takes at
+// most linkThumbMaxLen bytes, and reads it only if its header's size is fine.
+func (b *Bridge) downloadLinkThumb(ctx context.Context, tmp string, x *waE2E.ExtendedTextMessage) ([]byte, image.Config, error) {
+	var cfg image.Config
+	if err := os.MkdirAll(filepath.Dir(tmp), 0o700); err != nil {
+		return nil, cfg, err
+	}
+	f, err := os.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, cfg, err
+	}
+	defer os.Remove(tmp)
+	defer f.Close()
+	encSHA256, mediaKey := x.GetThumbnailEncSHA256(), x.GetMediaKey()
+	if encSHA256 == nil {
+		mediaKey = nil
+	}
+	err = b.cli.DownloadMediaWithPathToFile(ctx, x.GetThumbnailDirectPath(), encSHA256, x.GetThumbnailSHA256(), mediaKey,
+		whatsmeow.MediaLinkThumbnail, "", false, &cappedFile{f: f, max: linkThumbMaxLen})
+	if err != nil {
+		return nil, cfg, err
+	}
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
+		return nil, cfg, err
+	}
+	if cfg, _, err = image.DecodeConfig(f); err != nil {
+		return nil, cfg, err
+	}
+	if !sizeOK(cfg) {
+		return nil, cfg, errors.New("picture too large")
+	}
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
+		return nil, cfg, err
+	}
+	data, err := io.ReadAll(io.LimitReader(f, linkThumbMaxLen))
+	return data, cfg, err
+}
+
+// cappedFile is a whatsmeow.File that refuses to grow past max bytes. It
+// wraps rather than embeds *os.File, whose ReadFrom would let io.Copy
+// write around the cap.
+type cappedFile struct {
+	f   *os.File
+	max int64
+}
+
+func (c *cappedFile) Read(p []byte) (int, error)              { return c.f.Read(p) }
+func (c *cappedFile) ReadAt(p []byte, off int64) (int, error) { return c.f.ReadAt(p, off) }
+func (c *cappedFile) Seek(off int64, whence int) (int64, error) {
+	return c.f.Seek(off, whence)
+}
+func (c *cappedFile) Stat() (os.FileInfo, error) { return c.f.Stat() }
+func (c *cappedFile) Truncate(size int64) error {
+	if size > c.max {
+		return errors.New("file too large")
+	}
+	return c.f.Truncate(size)
+}
+func (c *cappedFile) Write(p []byte) (int, error) {
+	off, err := c.f.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return 0, err
+	}
+	if off+int64(len(p)) > c.max {
+		return 0, errors.New("file too large")
+	}
+	return c.f.Write(p)
+}
+func (c *cappedFile) WriteAt(p []byte, off int64) (int, error) {
+	if off+int64(len(p)) > c.max {
+		return 0, errors.New("file too large")
+	}
+	return c.f.WriteAt(p, off)
 }
 
 // setLinkImage puts the large picture in the message's link object.
@@ -300,6 +409,10 @@ var previewSem = make(chan struct{}, 2)
 
 const previewMaxPixels = 4096 * 4096
 
+func sizeOK(cfg image.Config) bool {
+	return cfg.Width > 0 && cfg.Height > 0 && int64(cfg.Width)*int64(cfg.Height) <= previewMaxPixels
+}
+
 // previewImage downloads a page's picture as a JPEG (up to 1200 wide),
 // in the cache; "" when it won't come or open.
 func previewImage(ctx context.Context, u string) (string, int, int) {
@@ -337,7 +450,7 @@ func previewImage(ctx context.Context, u string) (string, int, int) {
 // WebP, AVIF and the like through ffmpeg, capped and scaled down there.
 func decodePreview(ctx context.Context, data []byte) (image.Image, error) {
 	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
-		if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > previewMaxPixels || cfg.Width*cfg.Height > previewMaxPixels {
+		if !sizeOK(cfg) {
 			return nil, errors.New("picture too large")
 		}
 		img, _, err := image.Decode(bytes.NewReader(data))
