@@ -155,6 +155,7 @@ Rectangle {
       fillMode: Image.PreserveAspectFit
       visible: high.status !== Image.Ready && !player.item
       smooth: true
+      sourceSize.width: 320
       opacity: 0.6
     }
     Image {
@@ -280,6 +281,8 @@ Rectangle {
           source: modelData.media ? U.fileUrl(modelData.media.thumb || (modelData.kind === "image" ? modelData.media.file : "")) : ""
           fillMode: Image.PreserveAspectCrop
           asynchronous: true
+          sourceSize.width: width * 2
+          sourceSize.height: height * 2
         }
       }
       Rectangle {

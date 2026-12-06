@@ -219,6 +219,7 @@ Rectangle {
           fillMode: Image.PreserveAspectFit
           playing: sma.containsMouse
           asynchronous: true
+          cache: false
         }
         Icon { visible: !!modelData.fav; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: ep.t.sp(4); name: "heartFilled"; size: ep.t.sp(14); color: ep.t.danger }
         MouseArea { id: sma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: ep.sticker(modelData) }

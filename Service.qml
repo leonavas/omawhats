@@ -605,7 +605,7 @@ Item {
   // youtube-dl and no playlist pointing elsewhere.
   function playVideo(path, loop) {
     if (!path) return
-    var args = ["mpv", "--force-window=yes", "--title=WhatsApp", "--keep-open=no", "--ytdl=no", "--load-unsafe-playlists=no"]
+    var args = ["mpv", "--force-window=yes", "--title=WhatsApp", "--keep-open=no", "--ytdl=no", "--load-unsafe-playlists=no", "--access-references=no"]
     if (loop) args.push("--loop-file=inf", "--mute=yes")
     args.push(U.unfileUrl(path))
     Quickshell.execDetached(args)

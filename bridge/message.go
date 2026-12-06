@@ -83,25 +83,15 @@ func (b *Bridge) quoteOf(chat string, ci *waE2E.ContextInfo) (id, from, kind, te
 			}
 		}
 	}
-	if md, part := mediaOf(q); md != nil {
-		var jpg []byte
-		switch {
-		case part.GetImageMessage() != nil:
-			jpg = part.GetImageMessage().GetJPEGThumbnail()
-		case part.GetVideoMessage() != nil:
-			jpg = part.GetVideoMessage().GetJPEGThumbnail()
-		case part.GetPtvMessage() != nil:
-			jpg = part.GetPtvMessage().GetJPEGThumbnail()
-		case part.GetDocumentMessage() != nil:
-			jpg = part.GetDocumentMessage().GetJPEGThumbnail()
-		}
-		path := thumbFile(chat, id, "thumb")
-		if saveThumb(path, jpg) {
-			thumb = path
-		}
-	} else if len(c.Thumb) > 0 {
-		path := thumbFile(chat, id, "x")
-		if saveThumb(path, c.Thumb) {
+	// The quoted message's own thumbnail, when it's here: the copy a reply
+	// carries is the replier's to make up, so it's never written to the
+	// quoted message's files.
+	what := "x"
+	if md, _ := mediaOf(q); md != nil {
+		what = "thumb"
+	}
+	if path := thumbFile(chat, id, what); fileExists(path) {
+		if _, ok := thumbRule.cached(path); ok {
 			thumb = path
 		}
 	}

@@ -58,6 +58,7 @@ Item {
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
             smooth: true
+            sourceSize.width: 320
             visible: full.status !== Image.Ready
             layer.enabled: cell.blurred && GraphicsInfo.api !== GraphicsInfo.Software
             layer.effect: MultiEffect { blurEnabled: true; blur: 1.0; blurMax: 40; autoPaddingEnabled: false }

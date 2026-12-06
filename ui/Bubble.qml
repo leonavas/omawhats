@@ -521,7 +521,7 @@ Item {
         playing: !!b.media && !!b.media.animated && !!b.app.windowFocused
         asynchronous: true
         smooth: true
-        cache: true
+        cache: false
       }
       Rectangle {
         anchors.centerIn: parent

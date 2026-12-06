@@ -198,13 +198,13 @@ func (b *Bridge) stickerList() {
 	seen := map[string]bool{}
 	get := func(x *waE2E.StickerMessage) string {
 		path := stickerFile(x.GetFileSHA256())
-		if fileExists(path) {
+		if _, ok := stickerRule.cached(path); ok {
 			touch(path)
 			return path
 		}
 		ctx, cancel := context.WithTimeout(b.ctx, 30*time.Second)
 		defer cancel()
-		data, err := b.cli.Download(ctx, x)
+		data, _, _, err := fetchPicture(path, stickerRule, func(f whatsmeow.File) error { return b.cli.DownloadToFile(ctx, x, f) })
 		if err != nil || writeFile(path, data) != nil {
 			return ""
 		}

@@ -133,7 +133,7 @@ func download(url, path string) error {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxPicture+1))
-	if err == nil && len(data) > maxPicture {
+	if _, _, ok := avatarRule.ok(data); err == nil && !ok {
 		err = errors.New("picture too large")
 	}
 	if err != nil {

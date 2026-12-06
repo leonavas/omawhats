@@ -9,7 +9,6 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"errors"
-	"image"
 	"io"
 	"mime"
 	"net/url"
@@ -17,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -172,7 +172,12 @@ func (md *Media) fill(b *Bridge, chat, id string, part *waE2E.Message) {
 // poster puts a sharper picture of a downloaded video in its bubble than
 // the small one its message carries: a frame, through ffmpeg when it's there.
 // Once at a time for each.
-var posting sync.Map
+// A video's poster: one ffmpeg at a time, and not again for one it failed on.
+var (
+	posting      sync.Map
+	posterFailed sync.Map
+	posterSem    = make(chan struct{}, 1)
+)
 
 func (b *Bridge) poster(chat, id, path string) {
 	if !b.messageLive(chat, id) {
@@ -182,17 +187,29 @@ func (b *Bridge) poster(chat, id, path string) {
 	if _, err := os.Stat(out); err == nil {
 		return
 	}
+	if _, failed := posterFailed.Load(out); failed {
+		return
+	}
 	if _, busy := posting.LoadOrStore(out, true); busy {
 		return
 	}
 	defer posting.Delete(out)
+	select {
+	case posterSem <- struct{}{}:
+	case <-b.ctx.Done():
+		return
+	}
+	defer func() { <-posterSem }()
 	tmp := out + ".tmp"
 	ctx, cancel := context.WithTimeout(b.ctx, 30*time.Second)
 	defer cancel()
-	err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-y", "-i", path, "-vf", "thumbnail=30,scale='min(720,iw)':-2",
+	err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-y", "-max_pixels", strconv.Itoa(previewMaxPixels), "-i", path, "-vf", "scale='min(720,iw)':-2,thumbnail=30",
 		"-frames:v", "1", "-f", "mjpeg", tmp).Run()
 	b.mediaMu.Lock()
 	defer b.mediaMu.Unlock()
+	if err != nil && ctx.Err() == nil {
+		posterFailed.Store(out, true)
+	}
 	if !b.messageLive(chat, id) || err != nil || os.Rename(tmp, out) != nil {
 		os.Remove(tmp)
 		return
@@ -355,7 +372,7 @@ const (
 // then trims the cache to cacheBudget.
 func (b *Bridge) sweep() {
 	for {
-		for _, dir := range []string{mediaDir(), filepath.Join(b.dir, "avatars")} {
+		for _, dir := range []string{mediaDir(), filepath.Join(b.dir, "avatars"), filepath.Join(cacheRoot, "stickers")} {
 			entries, _ := os.ReadDir(dir)
 			for _, e := range entries {
 				if info, err := e.Info(); err == nil && !e.IsDir() && time.Since(info.ModTime()) > keepUnseen {
@@ -422,65 +439,6 @@ func dirSize(dir string) int64 {
 		return nil
 	})
 	return n
-}
-
-// A thumbnail the shell decodes has at most thumbMaxLen bytes and the
-// pixels sizeOK allows: what a message carries inline, or a cached one.
-const thumbMaxLen = 2 << 20
-
-func thumbOK(data []byte) bool {
-	if len(data) == 0 || len(data) > thumbMaxLen {
-		return false
-	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	return err == nil && sizeOK(cfg)
-}
-
-// cachedThumb gives a thumbnail on disk's size when it's within those
-// bounds, and removes it when it isn't.
-func cachedThumb(path string) (image.Config, bool) {
-	var cfg image.Config
-	f, err := os.Open(path)
-	if err != nil {
-		return cfg, false
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	ok := err == nil && st.Mode().IsRegular() && st.Size() <= thumbMaxLen
-	if ok {
-		cfg, _, err = image.DecodeConfig(f)
-		ok = err == nil && sizeOK(cfg)
-	}
-	if !ok {
-		os.Remove(path)
-	}
-	return cfg, ok
-}
-
-// saveThumb leaves a thumbnail at path for the shell, the one there or
-// data; false when neither is within the bounds.
-func saveThumb(path string, data []byte) bool {
-	if _, ok := cachedThumb(path); ok {
-		return true
-	}
-	return thumbOK(data) && writeFile(path, data) == nil
-}
-
-// checkCachedThumbs runs cachedThumb, once, over the thumbnails cached
-// before those bounds existed.
-func checkCachedThumbs(dataDir string) {
-	mark := filepath.Join(dataDir, "thumbs-checked-v1")
-	if fileExists(mark) {
-		return
-	}
-	entries, _ := os.ReadDir(mediaDir())
-	for _, e := range entries {
-		n := e.Name()
-		if strings.HasPrefix(n, "preview_") || strings.HasSuffix(n, ".thumb.jpg") || strings.HasSuffix(n, ".x.jpg") || strings.HasSuffix(n, ".link.jpg") {
-			cachedThumb(filepath.Join(mediaDir(), n))
-		}
-	}
-	writeRaw(mark, nil)
 }
 
 // writeFile writes a picture the shell will show: a PNG without its text
@@ -660,14 +618,23 @@ func (b *Bridge) fetch(chat, id string, part *waE2E.Message, path string) error 
 	if !b.messageLive(chat, id) {
 		return errors.New("message unavailable")
 	}
-	ctx, cancel := context.WithTimeout(b.ctx, 2*time.Minute)
-	defer cancel()
+	key := chat + "\x00" + id
+	if _, bad := rejected.Load(key); bad {
+		return errRefused
+	}
 	dl := downloadable(part)
 	if dl == nil {
 		return errors.New("missing media")
 	}
-	var data []byte
-	var err error
+	select {
+	case fetchSem <- struct{}{}:
+	case <-b.ctx.Done():
+		return b.ctx.Err()
+	}
+	defer func() { <-fetchSem }()
+	ctx, cancel := context.WithTimeout(b.ctx, 2*time.Minute)
+	defer cancel()
+	get := func(f whatsmeow.File) error { return b.cli.DownloadToFile(ctx, dl, f) }
 	// WhatsApp's own announcements (the official account) carry no path,
 	// only a public static URL, still encrypted with the message's key.
 	if st, ok := dl.(interface{ GetStaticURL() string }); ok && dl.GetDirectPath() == "" && st.GetStaticURL() != "" {
@@ -680,23 +647,113 @@ func (b *Bridge) fetch(chat, id string, part *waE2E.Message, path string) error 
 			return errors.New("untrusted static media source")
 		}
 		ctx = context.WithValue(ctx, officialMediaRequest{}, true)
-		data, err = b.cli.DangerousInternals().DownloadAndDecrypt(ctx, st.GetStaticURL(), dl.GetMediaKey(), whatsmeow.GetMediaType(dl), dl.GetFileEncSHA256(), dl.GetFileSHA256())
-	} else {
-		data, err = b.cli.Download(ctx, dl)
+		get = func(f whatsmeow.File) error {
+			data, err := b.cli.DangerousInternals().DownloadAndDecrypt(ctx, st.GetStaticURL(), dl.GetMediaKey(), whatsmeow.GetMediaType(dl), dl.GetFileEncSHA256(), dl.GetFileSHA256())
+			if err == nil {
+				_, err = f.Write(data)
+			}
+			return err
+		}
 	}
+	if r, ok := pictureRuleOf(part); ok {
+		data, _, format, err := fetchPicture(path, r, get)
+		if err == nil && !formatMatches(path, format) {
+			err = errRefused
+		}
+		if errors.Is(err, errRefused) {
+			rejected.Store(key, true)
+		}
+		if err != nil {
+			return err
+		}
+		b.mediaMu.Lock()
+		defer b.mediaMu.Unlock()
+		if !b.messageLive(chat, id) {
+			return errors.New("message expired during download")
+		}
+		return writeFile(path, data)
+	}
+	// Videos, audio and documents are kept as sent, up to the size their
+	// message says.
+	f, err := createTemp(path)
 	if err != nil {
 		return err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	if err = get(&cappedFile{f: f, max: mediaCap(part, dl)}); err != nil {
+		if errors.Is(err, errRefused) {
+			rejected.Store(key, true)
+		}
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	if part.GetVideoMessage() != nil || part.GetPtvMessage() != nil {
+		if err = videoOK(b.ctx, f.Name()); err != nil {
+			if errors.Is(err, errRefused) {
+				rejected.Store(key, true)
+			}
+			return err
+		}
 	}
 	b.mediaMu.Lock()
 	defer b.mediaMu.Unlock()
 	if !b.messageLive(chat, id) {
 		return errors.New("message expired during download")
 	}
-	// A document is kept as sent: the shell never draws it.
-	if part.GetDocumentMessage() != nil {
-		return writeRaw(path, data)
+	return os.Rename(f.Name(), path)
+}
+
+// Media downloads, three at a time: photos on screen ask for theirs as
+// they scroll by. Media refused once (too large, not what it says it is)
+// isn't fetched again until the bridge restarts.
+var (
+	fetchSem = make(chan struct{}, 3)
+	rejected sync.Map
+)
+
+// mediaCap is the most bytes a download may bring: the size its message
+// says, plus encryption's padding and MAC; WhatsApp's 2 GB when it says
+// none, and less for audio, whose bubble shows a length, not a size.
+func mediaCap(part *waE2E.Message, dl whatsmeow.DownloadableMessage) int64 {
+	const most = 2 << 30
+	n := int64(0)
+	if l, ok := dl.(interface{ GetFileLength() uint64 }); ok && l.GetFileLength() > 0 && l.GetFileLength() < most {
+		n = int64(l.GetFileLength()) + 64<<10
 	}
-	return writeFile(path, data)
+	if a := part.GetAudioMessage(); a != nil {
+		limit := int64(256 << 20)
+		if a.GetPTT() {
+			limit = 64 << 20
+		}
+		if n == 0 || n > limit {
+			n = limit
+		}
+	}
+	if n == 0 {
+		n = most
+	}
+	return n
+}
+
+// videoOK decodes a video once, with ffmpeg's pixel cap: the shell's
+// player decodes every frame in full, and a stream can grow past what its
+// header says. errRefused when a frame is too large or it won't decode.
+func videoOK(ctx context.Context, path string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-nostdin", "-max_pixels", strconv.Itoa(previewMaxPixels), "-i", path, "-map", "0:v", "-f", "null", "-")
+	cmd.Stderr = &cappedBuffer{max: 64 << 10}
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if out := cmd.Stderr.(*cappedBuffer).String(); err != nil || strings.Contains(out, "max pixel count") || strings.Contains(out, "get_buffer() failed") {
+		return errRefused
+	}
+	return nil
 }
 
 func (b *Bridge) askReupload(chat, id, path string, part *waE2E.Message, waChat, waSender string, fromMe bool) error {

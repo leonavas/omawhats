@@ -136,7 +136,7 @@ func flowButton(name, params string) Button {
 
 func (c *laidOut) add(b Button) {
 	b.Text = strings.TrimSpace(b.Text)
-	if b.Text != "" {
+	if b.Text != "" && len(c.card.Buttons) < maxCardButtons {
 		c.card.Buttons = append(c.card.Buttons, b)
 	}
 }

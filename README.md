@@ -105,12 +105,17 @@ A link in the message box gets its page's preview only after you click
 **Show link preview**, because the page sees your address when it is asked.
 The bridge then reaches public addresses only (no localhost or private network,
 redirects and the page's picture included) and checks a picture's size before
-decoding it. The large picture of a link card you receive comes from WhatsApp's
-servers through a queue of at most 64, capped at 2 MB, and is kept only if its
-header says it is at most 4096×4096 pixels. The same limits apply to the small
-pictures a message carries (photo, video, link, location and invite thumbnails)
-and to the ones already cached; those that pass them are shown, the rest are
-deleted.
+decoding it.
+
+Everything other people send is bounded before the shell sees it. Downloads go
+to a file, never whole in memory, and stop at the size the message declares
+(pictures: 2 MB for thumbnails, 4 MB for stickers, 32 MB for photos). The header
+of a picture must give its real size and format: at most 1600×1600 pixels for
+thumbnails, 1024×1024 for stickers (WebP, at most 500 frames of 20 ms or more),
+and 4096×4096 for photos. Videos are decoded once with that pixel limit before
+they play. Media that fails is not shown and not fetched again. Cached files
+from older versions are checked once at start. Polls show at most 12 options and
+cards at most 10 buttons. mpv does not follow links inside received files.
 
 Messages with an expiration deadline are hidden when it passes; the bridge
 removes their local content, media keys and cached files while running and on

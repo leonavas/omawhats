@@ -304,7 +304,7 @@ func main() {
 	if b.cli.Store.ID == nil {
 		b.wipe()
 	}
-	checkCachedThumbs(dir)
+	checkCachedPictures(db, dir)
 	b.recoverExpiry()
 	b.expireMessages()
 	go b.expiryLoop()

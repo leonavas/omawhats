@@ -83,7 +83,7 @@ func (p *Player) start() error {
 	sock := filepath.Join(dir, "mpv.sock")
 	// Only the file it's given: no youtube-dl, no playlist pointing elsewhere.
 	cmd := exec.Command("mpv", "--idle=yes", "--no-video", "--no-config", "--no-terminal", "--really-quiet",
-		"--audio-display=no", "--ytdl=no", "--load-unsafe-playlists=no", "--input-ipc-server="+sock)
+		"--audio-display=no", "--ytdl=no", "--load-unsafe-playlists=no", "--access-references=no", "--input-ipc-server="+sock)
 	if err := cmd.Start(); err != nil {
 		os.RemoveAll(dir)
 		return err

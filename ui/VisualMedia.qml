@@ -74,6 +74,7 @@ Item {
       fillMode: Image.PreserveAspectCrop
       asynchronous: true
       smooth: true
+      sourceSize.width: 320
       visible: full.status !== Image.Ready
       layer.enabled: vm.blurred && GraphicsInfo.api !== GraphicsInfo.Software
       layer.effect: MultiEffect {

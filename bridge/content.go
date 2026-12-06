@@ -15,6 +15,12 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
+// WhatsApp's polls have at most 12 options, its cards at most 10 buttons.
+const (
+	maxPollOptions = 12
+	maxCardButtons = 10
+)
+
 // Content is a message's part the app draws, besides its media.
 type Content struct {
 	Kind string
@@ -96,6 +102,9 @@ func contentOf(m *waE2E.Message) (Content, bool) {
 		p := pollOf(m)
 		opts := []string{}
 		for _, o := range p.GetOptions() {
+			if len(opts) == maxPollOptions {
+				break
+			}
 			opts = append(opts, o.GetOptionName())
 		}
 		return Content{Kind: "poll", Text: p.GetName(), X: map[string]any{"poll": map[string]any{

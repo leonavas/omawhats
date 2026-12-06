@@ -231,7 +231,11 @@ Item {
     args.chat = box.chat
     args.reply = box.replyTo ? box.replyTo.id : ""
     args.caption = text
-    if (text.trim()) args.onSent = function() { box.clear() }
+    var chat = box.chat
+    if (text.trim()) args.onSent = function() {
+      if (box.chat === chat) box.clear()
+      else box.app.setDraft(chat, "")
+    }
     // Sent or not, back to the box, for the next one.
     args.onClose = function() { input.forceActiveFocus() }
     box.win.dialog("sendFiles", args)

@@ -48,6 +48,7 @@ Column {
       verticalAlignment: Image.AlignTop
       asynchronous: true
       smooth: true
+      sourceSize.width: width * 2
     }
     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: dc.open() }
   }
