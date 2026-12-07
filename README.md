@@ -110,10 +110,12 @@ decoding it.
 Everything other people send is bounded before the shell sees it. Downloads go
 to a file, never whole in memory, and stop at the size the message declares
 (pictures: 2 MB for thumbnails, 4 MB for stickers, 32 MB for photos). The header
-of a picture must give its real size and format: at most 1600×1600 pixels for
-thumbnails, 1024×1024 for stickers (WebP, at most 500 frames of 20 ms or more),
-and 4096×4096 for photos. Videos are decoded once with that pixel limit before
-they play. Media that fails is not shown and not fetched again. Cached files
+of a picture must give its real size and format, and the format must match the
+file's suffix: at most 1600×1600 pixels for thumbnails (JPEG), 1024×1024 for
+stickers (WebP, at most 500 frames of 20 ms or more), and 4096×4096 for photos.
+Videos must be a single self-contained file (MP4/QuickTime or Matroska/WebM),
+which ffmpeg reads with only those demuxers and no access to other files or the
+network, and are decoded once with that pixel limit before they play. Media that fails is not shown and not fetched again. Cached files
 from older versions are checked once at start. Polls show at most 12 options and
 cards at most 10 buttons. mpv does not follow links inside received files.
 

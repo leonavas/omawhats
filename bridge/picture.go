@@ -33,10 +33,10 @@ type pictureRule struct {
 }
 
 var (
-	thumbRule   = pictureRule{maxLen: 2 << 20, maxPixels: 1600 * 1600, formats: "jpeg png"}
+	thumbRule   = pictureRule{maxLen: 2 << 20, maxPixels: 1600 * 1600, formats: "jpeg"}
 	photoRule   = pictureRule{maxLen: 32 << 20, maxPixels: previewMaxPixels, formats: "jpeg png gif webp"}
 	stickerRule = pictureRule{maxLen: 4 << 20, maxPixels: 1024 * 1024, formats: "webp", sticker: true}
-	avatarRule  = pictureRule{maxLen: maxPicture, maxPixels: previewMaxPixels, formats: "jpeg png"}
+	avatarRule  = pictureRule{maxLen: maxPicture, maxPixels: previewMaxPixels, formats: "jpeg"}
 )
 
 // A sticker plays at most 500 frames, none shorter than 20 ms: Qt decodes
@@ -66,16 +66,11 @@ func (r pictureRule) ok(data []byte) (image.Config, string, bool) {
 // cached gives a picture on disk's size when it keeps to the rule, and
 // removes it when it doesn't.
 func (r pictureRule) cached(path string) (image.Config, bool) {
-	cfg, _, ok := r.cachedFormat(path)
-	return cfg, ok
-}
-
-func (r pictureRule) cachedFormat(path string) (image.Config, string, bool) {
 	var cfg image.Config
 	var format string
 	f, err := os.Open(path)
 	if err != nil {
-		return cfg, "", false
+		return cfg, false
 	}
 	defer f.Close()
 	st, err := f.Stat()
@@ -90,10 +85,11 @@ func (r pictureRule) cachedFormat(path string) (image.Config, string, bool) {
 		cfg, format, err = image.DecodeConfig(f)
 		ok = err == nil && r.fits(cfg, format)
 	}
+	ok = ok && formatMatches(path, format)
 	if !ok {
 		os.Remove(path)
 	}
-	return cfg, format, ok
+	return cfg, ok
 }
 
 // saveThumb leaves a thumbnail at path for the shell, the one there or
@@ -102,42 +98,42 @@ func saveThumb(path string, data []byte) bool {
 	if _, ok := thumbRule.cached(path); ok {
 		return true
 	}
-	_, _, ok := thumbRule.ok(data)
-	return ok && writeFile(path, data) == nil
+	_, format, ok := thumbRule.ok(data)
+	return ok && formatMatches(path, format) && writeFile(path, data) == nil
 }
 
 // fetchPicture brings a picture through a temp file next to path, which
 // get may fill with at most the rule's bytes, and reads it only if its
-// header keeps to the rule.
-func fetchPicture(path string, r pictureRule, get func(whatsmeow.File) error) ([]byte, image.Config, string, error) {
+// header keeps to the rule and matches path's suffix.
+func fetchPicture(path string, r pictureRule, get func(whatsmeow.File) error) ([]byte, image.Config, error) {
 	var cfg image.Config
 	f, err := createTemp(path)
 	if err != nil {
-		return nil, cfg, "", err
+		return nil, cfg, err
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
 	if err = get(&cappedFile{f: f, max: r.maxLen}); err != nil {
-		return nil, cfg, "", err
+		return nil, cfg, err
 	}
 	if _, err = f.Seek(0, io.SeekStart); err != nil {
-		return nil, cfg, "", err
+		return nil, cfg, err
 	}
 	cfg, format, err := image.DecodeConfig(f)
-	if err != nil || !r.fits(cfg, format) {
-		return nil, cfg, "", errRefused
+	if err != nil || !r.fits(cfg, format) || !formatMatches(path, format) {
+		return nil, cfg, errRefused
 	}
 	if _, err = f.Seek(0, io.SeekStart); err != nil {
-		return nil, cfg, "", err
+		return nil, cfg, err
 	}
 	data, err := io.ReadAll(io.LimitReader(f, r.maxLen))
 	if err != nil {
-		return nil, cfg, "", err
+		return nil, cfg, err
 	}
 	if _, _, ok := r.ok(data); !ok {
-		return nil, cfg, "", errRefused
+		return nil, cfg, errRefused
 	}
-	return data, cfg, format, nil
+	return data, cfg, nil
 }
 
 var errRefused = errors.New("media too large or not what it says it is")
@@ -153,12 +149,14 @@ func createTemp(path string) (*os.File, error) {
 // checkCachedPictures runs cachedPicture, once, over what was cached
 // before these bounds existed.
 func checkCachedPictures(db *sql.DB, dataDir string) {
-	mark := filepath.Join(dataDir, "pictures-checked-v2")
+	mark := filepath.Join(dataDir, "pictures-checked-v3")
 	if fileExists(mark) {
 		return
 	}
 	os.Remove(filepath.Join(dataDir, "thumbs-checked-v1"))
 	os.Remove(filepath.Join(dataDir, "pictures-checked-v1"))
+	framesChecked := fileExists(filepath.Join(dataDir, "pictures-checked-v2"))
+	os.Remove(filepath.Join(dataDir, "pictures-checked-v2"))
 	entries, _ := os.ReadDir(mediaDir())
 	for _, e := range entries {
 		n, p := e.Name(), filepath.Join(mediaDir(), e.Name())
@@ -191,11 +189,12 @@ func checkCachedPictures(db *sql.DB, dataDir string) {
 		rows.Close()
 		for i, p := range paths {
 			if fileExists(p) {
-				rules[i].cachedMedia(p)
+				rules[i].cached(p)
 			}
 		}
 	}
-	// Videos cached before their frames were checked come down again.
+	// Videos cached before their frames were checked come down again;
+	// those since, only when their container isn't one videoInput takes.
 	if rows, err := db.Query(`SELECT chat, id, COALESCE(mime, '') FROM media WHERE kind IN ('video', 'ptv')`); err == nil {
 		var paths []string
 		for rows.Next() {
@@ -206,7 +205,9 @@ func checkCachedPictures(db *sql.DB, dataDir string) {
 		}
 		rows.Close()
 		for _, p := range paths {
-			os.Remove(p)
+			if _, ok := videoInput(p); !framesChecked || !ok {
+				os.Remove(p)
+			}
 		}
 	}
 	writeRaw(mark, nil)
@@ -224,25 +225,13 @@ func pictureRuleOf(part *waE2E.Message) (pictureRule, bool) {
 	return pictureRule{}, false
 }
 
-// cachedMedia is cached for a message's picture, whose file name must not
-// lead Qt (which picks its decoder by the name first) to another format's
-// decoder than the ones checked here.
-func (r pictureRule) cachedMedia(path string) bool {
-	_, format, ok := r.cachedFormat(path)
-	if ok && !formatMatches(path, format) {
-		os.Remove(path)
-		return false
-	}
-	return ok
+// formatMatches: a picture's file name must not lead Qt, which picks its
+// decoder by the suffix first, to another decoder than the format checked.
+func formatMatches(path, format string) bool {
+	return suffixFormats[strings.ToLower(filepath.Ext(path))] == format && format != ""
 }
 
-func formatMatches(path, format string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".jpg", ".png", ".gif", ".webp", ".bin":
-		return format != ""
-	}
-	return false
-}
+var suffixFormats = map[string]string{".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".gif": "gif", ".webp": "webp"}
 
 // stickerFramesOK walks an animated WebP's frames (ANMF chunks): their
 // count, and each one's duration (bytes 12 to 14 of its payload).

@@ -110,7 +110,7 @@ func (b *Bridge) fetchLinkThumb(chat, id string, x *waE2E.ExtendedTextMessage) {
 	if encSHA256 == nil {
 		mediaKey = nil
 	}
-	data, cfg, _, err := fetchPicture(path, thumbRule, func(f whatsmeow.File) error {
+	data, cfg, err := fetchPicture(path, thumbRule, func(f whatsmeow.File) error {
 		return b.cli.DownloadMediaWithPathToFile(ctx, x.GetThumbnailDirectPath(), encSHA256, x.GetThumbnailSHA256(), mediaKey,
 			whatsmeow.MediaLinkThumbnail, "", false, f)
 	})
@@ -378,7 +378,7 @@ func decodePreview(ctx context.Context, data []byte) (image.Image, error) {
 			return img, nil
 		}
 	}
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-max_pixels", strconv.Itoa(previewMaxPixels), "-i", "-",
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-protocol_whitelist", "fd,pipe", "-max_pixels", strconv.Itoa(previewMaxPixels), "-i", "-",
 		"-frames:v", "1", "-vf", "scale=w='min(1200,iw)':h='min(1200,ih)':force_original_aspect_ratio=decrease",
 		"-f", "image2pipe", "-vcodec", "mjpeg", "-")
 	cmd.Stdin = bytes.NewReader(data)

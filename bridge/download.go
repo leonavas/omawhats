@@ -203,8 +203,12 @@ func (b *Bridge) poster(chat, id, path string) {
 	tmp := out + ".tmp"
 	ctx, cancel := context.WithTimeout(b.ctx, 30*time.Second)
 	defer cancel()
-	err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-y", "-max_pixels", strconv.Itoa(previewMaxPixels), "-i", path, "-vf", "scale='min(720,iw)':-2,thumbnail=30",
-		"-frames:v", "1", "-f", "mjpeg", tmp).Run()
+	err := errRefused
+	if in, ok := videoInput(path); ok {
+		args := append([]string{"-v", "error", "-nostdin", "-y", "-max_pixels", strconv.Itoa(previewMaxPixels)}, in...)
+		err = exec.CommandContext(ctx, "ffmpeg", append(args, "-vf", "scale='min(720,iw)':-2,thumbnail=30",
+			"-frames:v", "1", "-f", "mjpeg", tmp)...).Run()
+	}
 	b.mediaMu.Lock()
 	defer b.mediaMu.Unlock()
 	if err != nil && ctx.Err() == nil {
@@ -287,7 +291,7 @@ func (b *Bridge) storeMedia(chat, id string, md *Media, part *waE2E.Message, waC
 
 var exts = map[string]string{
 	"audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/aac": "aac", "audio/amr": "amr",
-	"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "video/mp4": "mp4", "video/3gpp": "3gp", "application/pdf": "pdf",
+	"image/jpeg": "jpg", "image/jpg": "jpg", "image/pjpeg": "jpg", "image/png": "png", "image/webp": "webp", "video/mp4": "mp4", "video/3gpp": "3gp", "application/pdf": "pdf",
 	// Documents, as the app knows them (only these open straight in their app).
 	"text/plain": "txt", "text/csv": "csv", "text/markdown": "md", "application/rtf": "rtf", "application/epub+zip": "epub",
 	"application/msword": "doc", "application/vnd.ms-excel": "xls", "application/vnd.ms-powerpoint": "ppt",
@@ -656,10 +660,7 @@ func (b *Bridge) fetch(chat, id string, part *waE2E.Message, path string) error 
 		}
 	}
 	if r, ok := pictureRuleOf(part); ok {
-		data, _, format, err := fetchPicture(path, r, get)
-		if err == nil && !formatMatches(path, format) {
-			err = errRefused
-		}
+		data, _, err := fetchPicture(path, r, get)
 		if errors.Is(err, errRefused) {
 			rejected.Store(key, true)
 		}
@@ -742,9 +743,14 @@ func mediaCap(part *waE2E.Message, dl whatsmeow.DownloadableMessage) int64 {
 // player decodes every frame in full, and a stream can grow past what its
 // header says. errRefused when a frame is too large or it won't decode.
 func videoOK(ctx context.Context, path string) error {
+	in, ok := videoInput(path)
+	if !ok {
+		return errRefused
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-nostdin", "-max_pixels", strconv.Itoa(previewMaxPixels), "-i", path, "-map", "0:v", "-f", "null", "-")
+	args := append([]string{"-v", "error", "-nostdin", "-max_pixels", strconv.Itoa(previewMaxPixels)}, in...)
+	cmd := exec.CommandContext(ctx, "ffmpeg", append(args, "-map", "0:v", "-f", "null", "-")...)
 	cmd.Stderr = &cappedBuffer{max: 64 << 10}
 	err := cmd.Run()
 	if ctx.Err() != nil {
@@ -754,6 +760,27 @@ func videoOK(ctx context.Context, path string) error {
 		return errRefused
 	}
 	return nil
+}
+
+// videoInput is ffmpeg's input for a video kept to one self-contained
+// file: MP4/QuickTime (ftyp) or Matroska/WebM (EBML) from its first bytes,
+// which the shell's player probes too, read only by those demuxers and
+// only through the file protocol. Playlists, concat lists and the like
+// would open other files or URLs. False for any other container.
+func videoInput(path string) ([]string, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	head := make([]byte, 8)
+	if _, err := io.ReadFull(f, head); err != nil {
+		return nil, false
+	}
+	if string(head[4:8]) != "ftyp" && !bytes.Equal(head[:4], []byte{0x1a, 0x45, 0xdf, 0xa3}) {
+		return nil, false
+	}
+	return []string{"-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm", "-i", "file:" + path}, true
 }
 
 func (b *Bridge) askReupload(chat, id, path string, part *waE2E.Message, waChat, waSender string, fromMe bool) error {

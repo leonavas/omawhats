@@ -204,7 +204,7 @@ func (b *Bridge) stickerList() {
 		}
 		ctx, cancel := context.WithTimeout(b.ctx, 30*time.Second)
 		defer cancel()
-		data, _, _, err := fetchPicture(path, stickerRule, func(f whatsmeow.File) error { return b.cli.DownloadToFile(ctx, x, f) })
+		data, _, err := fetchPicture(path, stickerRule, func(f whatsmeow.File) error { return b.cli.DownloadToFile(ctx, x, f) })
 		if err != nil || writeFile(path, data) != nil {
 			return ""
 		}
