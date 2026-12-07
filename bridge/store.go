@@ -390,6 +390,9 @@ func (b *Bridge) chats() []Chat {
 			if c.Name == "" {
 				c.Name = groupName
 			}
+			if c.Name == "" && jid.IsBot() {
+				c.Name = b.pushOf(c.JID)
+			}
 		}
 		if jid.Server == types.DefaultUserServer {
 			c.Phone = jid.User

@@ -238,7 +238,10 @@ func (b *Bridge) profile(chat string) {
 		p["push"] = c.PushName
 		p["saved"] = savedName(types.ContactInfo{FullName: c.FullName, FirstName: c.FirstName})
 		verified := ""
-		if info, err := b.cli.GetUserInfo(ctx, []types.JID{jid}); err != nil {
+		if jid.IsBot() {
+			// WhatsApp has no user info for bots: their push name is all.
+			p["push"] = b.pushOf(chat)
+		} else if info, err := b.cli.GetUserInfo(ctx, []types.JID{jid}); err != nil {
 			logf("user info %s: %v", jid, err)
 		} else {
 			for _, u := range info {

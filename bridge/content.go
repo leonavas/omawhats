@@ -7,7 +7,9 @@ package main
 // from the kind; nothing here is worded for a language.
 
 import (
+	"encoding/json"
 	"math"
+	"sort"
 	"strings"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -136,6 +138,8 @@ func contentOf(m *waE2E.Message) (Content, bool) {
 		return Content{Kind: "text", Text: m.GetListResponseMessage().GetTitle()}, true
 	case m.GetInteractiveResponseMessage().GetBody().GetText() != "":
 		return Content{Kind: "text", Text: m.GetInteractiveResponseMessage().GetBody().GetText()}, true
+	case richText(m.GetRichResponseMessage()) != "":
+		return Content{Kind: "text", Text: richText(m.GetRichResponseMessage())}, true
 	case m.GetPlaceholderMessage() != nil:
 		return Content{Kind: "placeholder"}, true
 	}
@@ -159,6 +163,56 @@ func contentOf(m *waE2E.Message) (Content, bool) {
 	}
 	// Something this app doesn't know yet: WhatsApp Web says it can't show it.
 	return Content{Kind: "unsupported"}, true
+}
+
+// richText is the text of a Meta AI answer. Its unified response is JSON
+// whose layout WhatsApp keeps changing, so every "text" in it is taken, in
+// order; the older answers have it in their submessages.
+func richText(r *waE2E.AIRichResponseMessage) string {
+	if r == nil {
+		return ""
+	}
+	parts := []string{}
+	var data any
+	if json.Unmarshal(r.GetUnifiedResponse().GetData(), &data) == nil {
+		collectText(data, &parts)
+	}
+	if len(parts) == 0 {
+		for _, s := range r.GetSubmessages() {
+			if t := s.GetMessageText(); t != "" {
+				parts = append(parts, t)
+			}
+			for _, c := range s.GetCodeMetadata().GetCodeBlocks() {
+				if t := c.GetCodeContent(); t != "" {
+					parts = append(parts, "```"+t+"```")
+				}
+			}
+		}
+	}
+	return strings.ReplaceAll(strings.Join(parts, "\n\n"), "**", "*")
+}
+
+func collectText(v any, parts *[]string) {
+	switch v := v.(type) {
+	case []any:
+		for _, e := range v {
+			collectText(e, parts)
+		}
+	case map[string]any:
+		if t, ok := v["text"].(string); ok && strings.TrimSpace(t) != "" {
+			*parts = append(*parts, t)
+		}
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			if k != "text" {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			collectText(v[k], parts)
+		}
+	}
 }
 
 func pollOf(m *waE2E.Message) *waE2E.PollCreationMessage {
