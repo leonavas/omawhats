@@ -39,6 +39,9 @@ func contentOf(m *waE2E.Message) (Content, bool) {
 	if m == nil {
 		return Content{}, false
 	}
+	if child := m.GetAssociatedChildMessage().GetMessage(); child != nil && extraCopy(m, child) {
+		return Content{}, false
+	}
 	if c := cardOf(m); c != nil {
 		return Content{Kind: "card", Text: c.body}, true
 	}
@@ -163,6 +166,23 @@ func contentOf(m *waE2E.Message) (Content, bool) {
 	}
 	// Something this app doesn't know yet: WhatsApp Web says it can't show it.
 	return Content{Kind: "unsupported"}, true
+}
+
+// extraCopy is true for the second message WhatsApp sends with a photo or
+// a video sent in HD (or as a motion photo, or an event's cover): the same
+// media again, for the message before it, which already shows it.
+func extraCopy(m, child *waE2E.Message) bool {
+	t := child.GetMessageContextInfo().GetMessageAssociation().GetAssociationType()
+	if t == waE2E.MessageAssociation_UNKNOWN {
+		t = m.GetMessageContextInfo().GetMessageAssociation().GetAssociationType()
+	}
+	switch t {
+	case waE2E.MessageAssociation_HD_IMAGE_DUAL_UPLOAD, waE2E.MessageAssociation_HD_VIDEO_DUAL_UPLOAD,
+		waE2E.MessageAssociation_HEVC_VIDEO_DUAL_UPLOAD, waE2E.MessageAssociation_AV1_VIDEO_DUAL_UPLOAD,
+		waE2E.MessageAssociation_MOTION_PHOTO, waE2E.MessageAssociation_EVENT_COVER_IMAGE:
+		return true
+	}
+	return false
 }
 
 // richText is the text of a Meta AI answer. Its unified response is JSON
