@@ -163,18 +163,6 @@ func migrate(db *sql.DB) {
 			db.Exec(`INSERT INTO meta (k, v) VALUES ('renamed', '1') ON CONFLICT (k) DO NOTHING`)
 		}
 	}
-	// Before 0.3.10 the HD copy WhatsApp sends after a photo or video was
-	// stored as "unsupported"; its raw message wasn't kept, so it is known
-	// by the media from the same sender just before it. Once per database.
-	var hd string
-	db.QueryRow(`SELECT v FROM meta WHERE k = 'hd_copies'`).Scan(&hd)
-	if hd == "" {
-		if _, err := db.Exec(`DELETE FROM messages AS u WHERE u.kind = 'unsupported' AND EXISTS (
-			SELECT 1 FROM messages p WHERE p.chat = u.chat AND p.sender = u.sender
-				AND p.kind IN ('image', 'video', 'gif', 'ptv') AND p.ts BETWEEN u.ts - 60 AND u.ts)`); err == nil {
-			db.Exec(`INSERT INTO meta (k, v) VALUES ('hd_copies', '1') ON CONFLICT (k) DO NOTHING`)
-		}
-	}
 }
 
 // ---------------------------------------------------------------- names
