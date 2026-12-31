@@ -341,8 +341,9 @@ Item {
         IconButton {
           icon: "star"
           tip: conv.app.tr("Star", "Favoritar")
-          enabledState: parent.msgs.length > 0
-          onClicked: { var all = parent.msgs.every(function(m) { return m.star }); conv.wa.star(conv.chat, parent.msgs.map(function(m) { return m.id }), !all); conv.endSelect() }
+          readonly property bool all: parent.msgs.every(function(m) { return m.star })
+          enabledState: parent.msgs.length > 0 && (all || parent.msgs.every(function(m) { return !m.deleted }))
+          onClicked: { conv.wa.star(conv.chat, parent.msgs.map(function(m) { return m.id }), !all); conv.endSelect() }
         }
         IconButton {
           icon: "forward"

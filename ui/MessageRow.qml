@@ -235,7 +235,7 @@ Item {
 
       // The quick react button beside the bubble, on hover.
       Rectangle {
-        visible: hover.hovered && !mi.selecting && bubble.canReact
+        visible: hover.hovered && !mi.selecting && bubble.canAnswer
         x: mi.mine ? bubble.x - width - r.t.sp(8) : bubble.x + bubble.width + r.t.sp(8)
         y: bubble.y + bubble.height / 2 - height / 2
         width: r.t.sp(30); height: width; radius: width / 2

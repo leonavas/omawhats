@@ -156,6 +156,13 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
       }
       Icon {
+        visible: !preview.showTyping && !preview.showDraft && !!row.last && row.last.deleted === "other" && row.last.kind !== "revoked"
+        name: "nosign"
+        size: row.t.sp(17)
+        color: row.t.dim
+        anchors.verticalCenter: parent.verticalCenter
+      }
+      Icon {
         visible: !preview.showTyping && !preview.showDraft && !!row.shortLast && row.shortLast.icon !== ""
         name: row.shortLast ? row.shortLast.icon : ""
         size: row.t.sp(17)

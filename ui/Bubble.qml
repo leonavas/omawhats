@@ -44,8 +44,11 @@ Item {
   readonly property bool showName: group && !mine && row.first && !bare
   readonly property color bg: mine ? t.bubbleOut : t.bubbleIn
   readonly property bool canReact: !album && ["revoked", "placeholder", "system", "unsupported", "call"].indexOf(kind) < 0
+  // Deleted by another: it stays, with a notice, and takes nothing the server would refer to it for.
+  readonly property bool gone: m.deleted === "other" && kind !== "revoked"
+  readonly property bool canAnswer: canReact && !gone
   readonly property real padX: visual || mapOnly ? t.sp(3) : t.sp(8)
-  readonly property real padTop: (visual || mapOnly) && !showName && !m.fwd && !m.quote ? t.sp(3) : t.sp(6)
+  readonly property real padTop: (visual || mapOnly) && !showName && !m.fwd && !m.quote && !gone ? t.sp(3) : t.sp(6)
   readonly property real padBottom: metaOver ? t.sp(3) : t.sp(8)
 
   // The widest of the parts, within what the row allows.
@@ -56,6 +59,7 @@ Item {
   readonly property real natural: {
     var w = 0
     w = Math.max(w, nat(nameLoader.item))
+    w = Math.max(w, nat(goneLoader.item))
     w = Math.max(w, nat(fwdLoader.item))
     w = Math.max(w, nat(quoteLoader.item))
     w = Math.max(w, nat(partLoader.item))
@@ -68,7 +72,7 @@ Item {
   }
   readonly property real inner: Math.min(innerMax, Math.max(natural, t.sp(40)))
 
-  width: bare ? Math.max(partLoader.item ? partLoader.item.width : 0, metaPill.width) : inner + padX * 2
+  width: bare ? Math.max(partLoader.item ? partLoader.item.width : 0, metaPill.width, nat(goneLoader.item)) : inner + padX * 2
   height: bare ? col.height + metaPill.height + t.sp(4)
                : col.height + padTop + padBottom + (metaRowNeeded ? meta.height : 0)
 
@@ -118,6 +122,30 @@ Item {
     y: b.bare ? 0 : b.padTop
     width: b.bare ? b.width : b.inner
     spacing: b.t.sp(3)
+
+    Loader {
+      id: goneLoader
+      active: b.gone
+      width: parent.width
+      sourceComponent: Row {
+        property real natural: goneIcon.width + spacing + goneText.implicitWidth + leftPadding * 2
+        spacing: b.t.sp(4)
+        leftPadding: b.visual ? b.t.sp(4) : 0
+        topPadding: b.visual ? b.t.sp(2) : 0
+        Icon { id: goneIcon; name: "nosign"; size: b.t.sp(15); color: b.t.faint; anchors.verticalCenter: goneText.verticalCenter }
+        Text {
+          id: goneText
+          width: Math.min(implicitWidth, b.innerMax - goneIcon.width - parent.spacing - parent.leftPadding * 2)
+          textFormat: Text.PlainText
+          text: b.app.tr("This message was deleted by the user", "Essa mensagem foi apagada pelo usuário")
+          color: b.t.faint
+          font.family: b.t.font
+          font.pixelSize: b.t.fsSmall + 0.5
+          font.italic: true
+          wrapMode: Text.Wrap
+        }
+      }
+    }
 
     Loader {
       id: fwdLoader
@@ -334,20 +362,20 @@ Item {
     var tr = b.app.tr
     var m = b.m
     var items = []
-    if (b.canReact) items.push({ reactions: b.quick, mine: b.myReaction(), action: b.react, more: function() { b.win.dialog("emoji", { onPick: function(e) { b.react(e) } }) } })
+    if (b.canAnswer) items.push({ reactions: b.quick, mine: b.myReaction(), action: b.react, more: function() { b.win.dialog("emoji", { onPick: function(e) { b.react(e) } }) } })
     if (m.from_me && b.canReact) items.push({ label: tr("Message info", "Dados da mensagem"), icon: "info", action: function() { b.win.msgInfo(m) } })
     var c = b.wa.chat(m.chat)
     var canSend = !(c && c.ro)
-    if (canSend && b.canReact) items.push({ label: tr("Reply", "Responder"), icon: "reply", action: function() { b.view.reply(m) } })
+    if (canSend && b.canAnswer) items.push({ label: tr("Reply", "Responder"), icon: "reply", action: function() { b.view.reply(m) } })
     var plain = F.plain(m.text, m.mentions)
     if (plain) items.push({ label: tr("Copy", "Copiar"), icon: "copy", action: function() { b.app.copy(plain) } })
     if (b.media && b.media.file && (b.kind === "image" || b.kind === "sticker")) items.push({ label: tr("Copy image", "Copiar imagem"), icon: "image", action: function() { b.app.copyImage(b.media.file) } })
     if (b.canReact && b.kind !== "view_once") items.push({ label: tr("Forward", "Encaminhar"), icon: "forward", action: function() { b.win.dialog("forward", { chat: m.chat, msgs: [m] }) } })
-    if (b.canReact) items.push(m.star ? { label: tr("Unstar", "Desfavoritar"), icon: "starFilled", action: function() { b.wa.star(m.chat, [m.id], false) } }
+    if (b.canReact && (m.star || !b.gone)) items.push(m.star ? { label: tr("Unstar", "Desfavoritar"), icon: "starFilled", action: function() { b.wa.star(m.chat, [m.id], false) } }
                                       : { label: tr("Star", "Favoritar"), icon: "star", action: function() { b.wa.star(m.chat, [m.id], true) } })
     if (b.media && b.kind !== "sticker" && b.kind !== "view_once") items.push({ label: tr("Download", "Baixar"), icon: "download", action: function() { b.save() } })
     if (b.sticker) items.push({ label: tr("Add to favorites", "Adicionar às favoritas"), icon: "heart", action: function() { b.wa.stickerFav(m, "favorite") } })
-    var editable = m.from_me && (b.kind === "text" || ((b.kind === "image" || b.kind === "video") && m.text)) && (Date.now() / 1000 - m.ts) < 15 * 60
+    var editable = !b.gone && m.from_me && (b.kind === "text" || ((b.kind === "image" || b.kind === "video") && m.text)) && (Date.now() / 1000 - m.ts) < 15 * 60
     if (editable && canSend) items.push({ label: tr("Edit", "Editar"), icon: "edit", action: function() { b.view.startEdit(m) } })
     items.push({ label: tr("Select", "Selecionar"), icon: "select", action: function() { b.view.toggleSelect(m) } })
     items.push({ separator: true })
@@ -668,7 +696,7 @@ Item {
       id: pc
       readonly property var poll: b.x_.poll || { options: [] }
       readonly property var votes: b.m.votes || []
-      readonly property bool canVote: { var c = b.wa.chat(b.m.chat); return !(c && c.ro) }
+      readonly property bool canVote: { var c = b.wa.chat(b.m.chat); return !(c && c.ro) && !b.gone }
       // Who voted, each once, for the bars and the footer.
       readonly property int voters: {
         var seen = {}

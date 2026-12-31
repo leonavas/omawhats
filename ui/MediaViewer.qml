@@ -110,7 +110,7 @@ Rectangle {
       anchors.verticalCenter: parent.verticalCenter
       spacing: mv.t.sp(8)
       IconButton {
-        visible: !!mv.shown && mv.shown.id !== "photo"
+        visible: !!mv.shown && mv.shown.id !== "photo" && (!!mv.shown.star || !mv.shown.deleted)
         icon: mv.shown && mv.shown.star ? "starFilled" : "star"
         tip: mv.app.tr("Star", "Favoritar")
         onClicked: mv.wa.star(mv.shown.chat, [mv.shown.id], !mv.shown.star)
