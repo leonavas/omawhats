@@ -12,9 +12,9 @@ Third-party data included (each under its own license, reproduced below):
 - lib/EmojiPt.js: Portuguese emoji names and keywords from the Unicode CLDR
   (https://cldr.unicode.org), Unicode License v3.
 
-Built from source on first run, not included (see bridge/go.mod):
-whatsmeow (https://github.com/tulir/whatsmeow), Mozilla Public License 2.0,
-and the Go modules it pulls in, each under its own license.
+Downloaded on first run, not included (see bridge/rustzap.sums):
+rustzap (https://github.com/leonavas/rustzap), Mozilla Public License 2.0,
+a port of whatsmeow (https://github.com/tulir/whatsmeow), same license.
 
 
 ------------------------------------------------------------------------

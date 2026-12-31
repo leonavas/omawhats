@@ -7,8 +7,8 @@
 WhatsApp inside the [Omarchy](https://omarchy.org) shell. A native QML window
 laid out like WhatsApp Web and drawn in your current theme's colors, plus a
 bar icon with unread badges, a hover preview and desktop notifications. It
-links to your phone as one more device through a small Go bridge on
-[whatsmeow](https://github.com/tulir/whatsmeow). No browser, no Electron.
+links to your phone as one more device through [rustzap](https://github.com/leonavas/rustzap),
+a Rust port of [whatsmeow](https://github.com/tulir/whatsmeow). No browser, no Electron.
 
 > **This is the app I use everyday for both my personal and professional use,
 > so every little detail I see out of tune, expect a fix.**
@@ -23,11 +23,10 @@ Click the bar icon, then on your phone go to **WhatsApp → Linked devices →
 Link a device** and scan the QR code (or pick **Log in with phone number**).
 Your phone doesn't need to stay online afterwards.
 
-There's nothing else to set up. The first start builds the bridge from the
-source in this repo, with Go fetched through `mise`, which ships with
-Omarchy: about a minute and some 700 MB of downloads the first time (Go
-itself and the bridge's modules, pinned by `go.sum`), and only a quick
-rebuild after an update. Everything else it uses (`mpv`, `ffmpeg`,
+There's nothing else to set up. The first start downloads the bridge
+(about 6 MB) from rustzap's releases and checks it against the SHA-256 in
+`bridge/rustzap.sums`. Coming from a version with the Go bridge, you stay
+logged in: the session moves over on its own. Everything else it uses (`mpv`, `ffmpeg`,
 `wl-clipboard`, `xdg-open`, `omarchy-file-select`) comes with Omarchy too.
 
 Installed before 0.2.0, as `leonavas.whatsapp-claude`? Reinstall once instead
@@ -91,11 +90,10 @@ All of them only yours (folders `0700`, files `0600`):
 
 - `~/.config/omawhats/settings.json`: settings and drafts, separated by linked account.
 - `~/.local/share/omawhats/`: the session, the message store, avatars,
-  the built bridge and its log.
-- `~/.cache/omawhats/`: downloaded media, and Go's module and build caches
-  for the bridge (`go/`). Media not seen in 7 days goes; over 900 MB, the
-  Go build cache goes, then the media seen longest ago.
-- Go itself, which `mise` keeps in `~/.local/share/mise/installs/go/`.
+  the bridge and its log. `before-rustzap/` holds the session and messages as
+  they were before the move from the Go bridge.
+- `~/.cache/omawhats/`: downloaded media. Media not seen in 7 days goes; over
+  900 MB, the media seen longest ago.
 
 Log out from Settings (or unlink the device on your phone) to end the
 session. Your messages only travel between your machine and WhatsApp.
@@ -146,8 +144,8 @@ messages, media and settings too:
 rm -rf ~/.config/omawhats ~/.local/share/omawhats ~/.cache/omawhats
 ```
 
-And the Go that `mise` fetched for the build, if nothing else of yours uses
-it: `mise uninstall go@1.27.2`.
+If you had a version older than 0.4.0, also the Go that `mise` fetched, if
+nothing else of yours uses it: `mise uninstall go@1.27.2`.
 
 ## Development
 

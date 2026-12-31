@@ -86,11 +86,13 @@ Rectangle {
             wrapMode: Text.Wrap
             lineHeight: 1.3
             text: lv.build === "building"
-              ? lv.app.tr("The first time, the WhatsApp bridge is compiled on this computer (Go comes through mise, already part of Omarchy). It takes a minute or two, and only happens again after an update.",
-                          "Na primeira vez, o bridge do WhatsApp é compilado neste computador (o Go vem pelo mise, que já faz parte do Omarchy). Leva um ou dois minutos e só acontece de novo depois de uma atualização.")
-              : lv.wa.bridge.buildError === "no_go"
-                ? lv.app.tr("Neither mise nor Go were found. Install one of them and try again.", "Não encontrei o mise nem o Go. Instale um deles e tente de novo.")
-                : lv.app.tr("The build failed. The log is in ", "A compilação falhou. O log está em ") + "~/.local/share/omawhats/bridge.log"
+              ? lv.app.tr("The WhatsApp bridge is being downloaded (about 6 MB). It only happens again after an update.",
+                          "O bridge do WhatsApp está sendo baixado (cerca de 6 MB). Só acontece de novo depois de uma atualização.")
+              : lv.wa.bridge.buildError === "arch"
+                ? lv.app.tr("There is no WhatsApp bridge for this processor.", "Não há bridge do WhatsApp para este processador.")
+                : lv.wa.bridge.buildError === "checksum"
+                  ? lv.app.tr("The downloaded bridge isn't the expected one, so it was discarded. Try again.", "O bridge baixado não é o esperado e foi descartado. Tente de novo.")
+                  : lv.app.tr("The download failed. Check your connection and try again. The log is in ", "O download falhou. Confira a conexão e tente de novo. O log está em ") + "~/.local/share/omawhats/bridge.log"
             color: lv.t.dim
             font.family: lv.t.font
             font.pixelSize: lv.t.fsName - 1
@@ -183,7 +185,7 @@ Rectangle {
           Text {
             textFormat: Text.PlainText
             anchors.horizontalCenter: parent.horizontalCenter
-            text: lv.build === "building" ? lv.app.tr("Compiling…", "Compilando…") : lv.app.tr("Loading…", "Carregando…")
+            text: lv.build === "building" ? lv.app.tr("Downloading…", "Baixando…") : lv.app.tr("Loading…", "Carregando…")
             color: lv.t.dim
             font.family: lv.t.font
             font.pixelSize: lv.t.fsText

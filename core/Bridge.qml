@@ -2,10 +2,10 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// The wire to WhatsApp: bridge/run.sh (the Go bridge, built the first time),
+// The wire to WhatsApp: bridge/run.sh (rustzap, fetched the first time),
 // spoken to in JSON lines. Commands go in on stdin; events come back as
 // `event` signals. It restarts itself if it dies, a bit later each time;
-// a failed build waits for `retry()`.
+// a failed download waits for `retry()`.
 Item {
   id: root
 
@@ -15,7 +15,7 @@ Item {
 
   readonly property string script: String(Qt.resolvedUrl("../bridge/run.sh")).replace(/^file:\/\//, "")
   property bool started: false
-  // "", "building", "failed": the first run compiles the bridge.
+  // "", "building", "failed": the first run downloads the bridge.
   property string build: ""
   property string buildError: ""
   property int restarts: 0

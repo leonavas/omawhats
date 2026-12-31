@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Starts the WhatsApp bridge, building it first when there is no binary for
-# these sources yet: the first run, or the first after an update. Go comes
-# through mise (part of Omarchy), which fetches it the first time; no cgo,
-# so no C compiler either. The build's output goes to stderr; stdout carries
-# only the bridge's JSON lines (and the build's own state, as such lines).
+# Starts the WhatsApp bridge (rustzap), fetching the release that
+# rustzap.sums names when it isn't here yet: the first run, or the first
+# after an update. A `rustzap` next to this script (a build of your own) goes
+# first. The log goes to a file; stdout carries only JSON lines.
 #
 # Usage: run.sh <data dir> <cache dir>
 set -uo pipefail
@@ -13,41 +12,35 @@ umask 077
 here="$(cd "$(dirname "$0")" && pwd)"
 data="$1"
 cache="$2"
-bindir="$data/bin"
 mkdir -p "$data" "$cache"
 chmod 700 "$data" "$cache"
 chmod 600 "$data"/*.db "$data"/*.db-* "$data"/bridge.log* 2>/dev/null
-# What the bridge (and its build) says goes to a log, kept short.
+# What the bridge says goes to a log, kept short.
 log="$data/bridge.log"
 [ -f "$log" ] && [ "$(stat -c%s "$log")" -gt 5000000 ] && mv -f "$log" "$log.1"
 exec 2>>"$log"
-hash=$(cat "$here"/*.go "$here/go.mod" "$here/go.sum" | sha256sum | cut -c1-16)
-bin="$bindir/omawhats-bridge-$hash"
+bin="$here/rustzap"
 
 if [ ! -x "$bin" ]; then
-  echo '{"t":"build","state":"start"}'
-  mkdir -p "$bindir"
-  if command -v mise >/dev/null 2>&1; then
-    gocmd=(mise exec go@1.27.2 -- go)
-  elif command -v go >/dev/null 2>&1; then
-    gocmd=(go)
-  else
-    echo '{"t":"build","state":"failed","error":"no_go"}'
-    exit 3
+  arch=$(uname -m)
+  version=$(awk '$1 == "version" { print $2 }' "$here/rustzap.sums")
+  sum=$(awk -v arch="$arch" '$1 == arch { print $2 }' "$here/rustzap.sums")
+  bindir="$data/bin"
+  bin="$bindir/rustzap-$version"
+  failed() { rm -f "$bin.tmp"; echo "{\"t\":\"build\",\"state\":\"failed\",\"error\":\"$1\"}"; exit 3; }
+  if ! echo "$sum  $bin" | sha256sum -c --status 2>/dev/null; then
+    [ -n "$sum" ] || failed arch
+    echo '{"t":"build","state":"start"}'
+    mkdir -p "$bindir"
+    curl -fsSL --proto '=https' --retry 3 --connect-timeout 20 --max-time 300 -o "$bin.tmp" \
+      "https://github.com/leonavas/rustzap/releases/download/v$version/rustzap-$arch" >&2 || failed download
+    echo "$sum  $bin.tmp" | sha256sum -c --status || failed checksum
+    chmod 700 "$bin.tmp" && mv "$bin.tmp" "$bin" || failed download
+    # The older programs go, and the caches of the Go build that came before rustzap.
+    find "$bindir" -maxdepth 1 \( -name 'rustzap-*' -o -name 'omawhats-bridge-*' -o -name 'whatsapp-claude-bridge-*' \) ! -name "rustzap-$version" -delete
+    rm -rf "$cache/go"
+    echo '{"t":"build","state":"done"}'
   fi
-  # Go's module and build caches stay in our cache folder, so removing it
-  # leaves nothing behind (-modcacherw: Go's module cache is read-only
-  # otherwise, and rm -rf couldn't take it).
-  if ! (cd "$here" && CGO_ENABLED=0 GOTOOLCHAIN=local GOMODCACHE="$cache/go/mod" GOCACHE="$cache/go/build" GOFLAGS=-modcacherw \
-        "${gocmd[@]}" build -trimpath -ldflags "-s -w" -o "$bin.tmp" .) >&2; then
-    rm -f "$bin.tmp"
-    echo '{"t":"build","state":"failed","error":"build"}'
-    exit 3
-  fi
-  mv "$bin.tmp" "$bin"
-  # The older builds go, the ones from before the rename too.
-  find "$bindir" -maxdepth 1 \( -name 'omawhats-bridge-*' -o -name 'whatsapp-claude-bridge-*' \) ! -name "$(basename "$bin")" -delete
-  echo '{"t":"build","state":"done"}'
 fi
 
-exec "$bin" "$data" "$cache"
+exec "$bin" --mode=omawhats --live "$data" "$cache"
